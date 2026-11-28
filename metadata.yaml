@@ -1,0 +1,31 @@
+name: astrbot_plugin_context_image_window
+display_name: 上下文图片窗口
+short_desc: 多模态直传时，把最近消息里的图片补进关键词追问的请求
+desc: |
+  group_chat_plus 走多模态直传时，只把当前消息自带的图片送进请求；
+  历史消息里的图片在上下文里只剩 [图片]/[图片(未识别)] 占位，
+  用户用关键词/@ 追问“上面那张图”时，回复模型其实看不到图。
+
+  本插件独立记录每个会话最近出现的图片引用（只记引用，不下载、不调模型），
+  当一条没有图片的请求命中“图/图片/上面/那张/看看/评价”等指代时，
+  把最近 N 张解析成本地路径补进 req.image_urls，并加一句系统提示说明
+  附图来自最近消息。图片压缩与动图 3×3 拼图仍由核心的
+  prepare_request_images 统一处理。
+
+  本轮请求已经带图时，插件会追加“图片状态”提示，避免模型明明看到图却
+  声称自己没有识图功能。
+
+  不修改 group_chat_plus，群聊插件升级不会覆盖本插件。
+author: banzhuan
+version: 1.0.0
+repo: https://github.com/NooBlock/astrbot_plugin_context_image_window
+astrbot_version: ">=4.11.0"
+support_platforms:
+  - aiocqhttp
+tags:
+  - image
+  - multimodal
+  - context
+  - group-chat
+  - vision
+social_link: https://github.com/NooBlock
