@@ -1,0 +1,48 @@
+{
+    "enabled": {
+        "description": "总开关：开启上下文图片窗口",
+        "type": "bool",
+        "default": true,
+        "hint": "关闭后插件只保留记录、不再向请求补图。"
+    },
+    "ttl_seconds": {
+        "description": "图片引用有效期（秒）",
+        "type": "int",
+        "default": 300,
+        "hint": "超过这个时间的图片不会补进请求；临时图片文件也可能已被清理。"
+    },
+    "max_keep": {
+        "description": "每个会话最多保留多少张图片引用",
+        "type": "int",
+        "default": 8,
+        "hint": "只记引用（内存），不下载文件；建议 5-10。"
+    },
+    "max_attach": {
+        "description": "单次最多补几张图",
+        "type": "int",
+        "default": 2,
+        "hint": "补得越多 token 越高；问“上面那张图”一般 1-2 张够用。"
+    },
+    "trigger_regex": {
+        "description": "触发补图的指代词正则",
+        "type": "string",
+        "default": "图|图片|上图|上面那张|那张图|这张图|截图|看看|评价|发的图",
+        "hint": "只有当前文本命中这个正则、且本轮请求没有图片时才会补图。"
+    },
+    "enable_group": {
+        "description": "群聊启用",
+        "type": "bool",
+        "default": true
+    },
+    "enable_private": {
+        "description": "私聊启用",
+        "type": "bool",
+        "default": true
+    },
+    "require_group_chat_plugin": {
+        "description": "只处理 group_chat_plus 发起的请求",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后仅当请求带有 group_chat_plus 的标记时才补图，避免干扰其他插件（如决策、选图）的 LLM 调用。"
+    }
+}
