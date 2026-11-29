@@ -20,12 +20,13 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import sys
 import time
 from typing import Any
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.message_components import Image
+from astrbot.api.message_components import Image, Reply
 from astrbot.api.star import Context, Star
 
 DEFAULT_TRIGGER_REGEX = r"图|图片|上图|上面那张|那张图|这张图|截图|看看|评价|发的图"
@@ -100,12 +101,14 @@ class ContextImageWindowPlugin(Star):
         if not self._windows[key]:
             self._windows.pop(key, None)
 
-    @filter.event_message_type(filter.EventMessageType.ALL, priority=1000)
+    @filter.event_message_type(filter.EventMessageType.ALL, priority=sys.maxsize)
     async def record_recent_images(self, event: AstrMessageEvent) -> None:
-        """记录当前消息里的图片引用。
+        """记录图片引用，并在纯文本追问时把最近图片注入当前消息。
 
-        只保存组件引用与时间戳，不下载、不调用视觉模型；真正解析成本地路径
-        发生在 on_llm_request 命中指代时。
+        图片消息：只保存组件引用与时间戳，不下载、不调用视觉模型。
+        纯文本消息：命中“图/上面/那张/看看/评价”等指代时，把窗口里最近的
+        N 张图片作为 Image 组件挂到当前消息链上。这样 group_chat_plus 的
+        图处理、决策 AI、回复 AI 都能拿到图，不依赖 on_llm_request 钩子。
 
         Args:
             event: 当前消息事件。
@@ -130,22 +133,84 @@ class ContextImageWindowPlugin(Star):
         self._prune(key, now)
 
         images = [comp for comp in chain if isinstance(comp, Image)]
-        if not images:
-            return
-
         max_keep = max(1, int(_cfg(self.config, "max_keep", 8)))
         window = self._windows.setdefault(key, [])
-        for image in images:
-            window.append(
-                {
-                    "ref": image,
-                    "ts": now,
-                    "message_id": str(getattr(msg_obj, "message_id", "")),
-                    "sender": self._sender_id(event),
-                }
+        if images:
+            for image in images:
+                window.append(
+                    {
+                        "ref": image,
+                        "ts": now,
+                        "message_id": str(getattr(msg_obj, "message_id", "")),
+                        "sender": self._sender_id(event),
+                    }
+                )
+            if len(window) > max_keep:
+                del window[: len(window) - max_keep]
+            logger.debug(
+                f"[上下文图片窗口] 记录 {len(images)} 张图片引用"
+                f"（会话 {key}，窗口 {len(window)} 张）"
             )
-        if len(window) > max_keep:
-            del window[: len(window) - max_keep]
+            return
+
+        # 纯文本消息：命中指代时把最近图片注入当前消息链。
+        # 决策 AI 直接调 provider.text_chat，不经过 on_llm_request 钩子；
+        # 只有把图挂到当前消息上，决策阶段才看得到图、不会因为“没图”而拒回。
+        if self._chain_has_image(chain):
+            return
+        text = self._text_of(event)
+        if not text or not self._matches_reference(text):
+            return
+        if not window:
+            return
+        max_attach = max(1, int(_cfg(self.config, "max_attach", 2)))
+        injected = 0
+        for item in window[-max_attach:]:
+            chain.append(self._clone_image(item["ref"]))
+            injected += 1
+        if injected:
+            event.set_extra("_context_image_window_injected", True)
+            logger.info(
+                f"[上下文图片窗口] 向当前消息注入 {injected} 张最近图片"
+                f"（会话 {key}，文本：{text[:20]}…）"
+            )
+
+    @staticmethod
+    def _clone_image(image: Image) -> Image:
+        """复制一个图片组件，避免多条消息共用同一个可变对象。"""
+        return Image(
+            file=getattr(image, "file", "") or "",
+            url=getattr(image, "url", "") or "",
+            path=getattr(image, "path", "") or "",
+        )
+
+    @staticmethod
+    def _chain_has_image(chain: list[Any]) -> bool:
+        """消息链（含引用链）里是否已经有图。"""
+        for comp in chain:
+            if isinstance(comp, Image):
+                return True
+            if isinstance(comp, Reply):
+                for sub in getattr(comp, "chain", None) or []:
+                    if isinstance(sub, Image):
+                        return True
+        return False
+
+    @staticmethod
+    def _text_of(event: AstrMessageEvent) -> str:
+        """安全获取当前消息文本。"""
+        try:
+            return event.get_message_str() or ""
+        except Exception:
+            return ""
+
+    def _matches_reference(self, text: str) -> bool:
+        """文本是否命中图片指代替换词。"""
+        pattern = str(_cfg(self.config, "trigger_regex", DEFAULT_TRIGGER_REGEX) or "")
+        try:
+            return bool(re.search(pattern, text))
+        except re.error:
+            return False
 
     @staticmethod
     def _append_note(req: Any, note: str) -> None:
@@ -171,11 +236,15 @@ class ContextImageWindowPlugin(Star):
         if _cfg(self.config, "require_group_chat_plugin", True) and not event.get_extra(
             REQUEST_MARKER, False
         ):
+            logger.debug("[上下文图片窗口] 跳过：请求不带 group_chat_plus 标记")
             return
         existing_images = list(getattr(req, "image_urls", None) or [])
         # 当前消息/引用图已经有图时不再补旧图，但要纠正“看不到图”的错误自我描述
         if existing_images:
             self._append_note(req, VISION_STATE_NOTE)
+            logger.debug(
+                f"[上下文图片窗口] 本轮已有 {len(existing_images)} 张图，仅追加图片状态提示"
+            )
             return
 
         text = ""
@@ -184,11 +253,13 @@ class ContextImageWindowPlugin(Star):
         except Exception:
             text = ""
         if not text:
+            logger.debug("[上下文图片窗口] 跳过：当前消息文本为空")
             return
 
         pattern = str(_cfg(self.config, "trigger_regex", DEFAULT_TRIGGER_REGEX) or "")
         try:
             if not re.search(pattern, text):
+                logger.debug(f"[上下文图片窗口] 跳过：文本未命中指代（{text[:20]}…）")
                 return
         except re.error:
             return
@@ -198,6 +269,10 @@ class ContextImageWindowPlugin(Star):
         self._prune(key, now)
         window = self._windows.get(key) or []
         if not window:
+            logger.info(
+                f"[上下文图片窗口] {key} 命中指代但窗口为空，无法补图"
+                f"（文本：{text[:20]}…）"
+            )
             return
 
         max_attach = max(1, int(_cfg(self.config, "max_attach", 2)))
@@ -214,6 +289,10 @@ class ContextImageWindowPlugin(Star):
                 paths.append(path)
 
         if not paths:
+            logger.warning(
+                f"[上下文图片窗口] {key} 命中指代但图片解析失败/文件过期"
+                f"（窗口 {len(window)} 张）"
+            )
             return
 
         req.image_urls = existing_images + paths
