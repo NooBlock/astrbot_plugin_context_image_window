@@ -17,7 +17,7 @@ desc: |
 
   不修改 group_chat_plus，群聊插件升级不会覆盖本插件。
 author: banzhuan
-version: 1.1.0
+version: 1.1.1
 repo: https://github.com/NooBlock/astrbot_plugin_context_image_window
 astrbot_version: ">=4.11.0"
 support_platforms:
