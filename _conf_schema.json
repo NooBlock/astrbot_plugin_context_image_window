@@ -1,4 +1,4 @@
-{
+﻿{
     "enabled": {
         "description": "总开关：开启上下文图片窗口",
         "type": "bool",
@@ -8,7 +8,7 @@
     "ttl_seconds": {
         "description": "图片引用有效期（秒）",
         "type": "int",
-        "default": 300,
+        "default": 900,
         "hint": "超过这个时间的图片不会补进请求；临时图片文件也可能已被清理。"
     },
     "max_keep": {
